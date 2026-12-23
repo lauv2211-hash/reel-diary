@@ -58,12 +58,13 @@ img{display:block}
   .brand h1{font-size:27px}
   .brand p{font-size:12px}
   .brand .tick{width:16px;margin-right:6px}
-  .icon-btns{gap:6px}
-  .icon-btn{width:35px;height:35px}
 }
 .icon-btns{display:flex;gap:8px;flex-shrink:0}
-.icon-btn{width:38px;height:38px;border-radius:999px;border:1px solid var(--border);background:var(--surface);
+.icon-btn{width:40px;height:40px;border-radius:999px;border:1px solid color-mix(in srgb,var(--text) 20%,transparent);
+  background:var(--surface-2);color:var(--text);
   display:flex;align-items:center;justify-content:center;box-shadow:var(--shadow-card)}
+.icon-btn svg{width:21px;height:21px;display:block;flex-shrink:0}
+@media(max-width:480px){.icon-btns{gap:6px}.icon-btn{width:37px;height:37px}}
 .icon-btn:hover{box-shadow:var(--shadow-lift)}
 .spinning svg{animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
