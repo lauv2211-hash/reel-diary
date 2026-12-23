@@ -4,11 +4,16 @@
 
 Reel Diary 是一个纯前端的影视剧记录网页：标记想看 / 在看 / 看过，海报墙浏览，观影统计与年度片单图。没有后端、没有账号，**所有数据只保存在你的浏览器本地（localStorage）**，部署到 GitHub Pages 即可免费使用。
 
-<!-- 截图占位：发布后把截图放到 docs/ 并取消注释
-![Reel Diary 海报墙](docs/screenshot-wall.png)
-![观影统计与年度片单图](docs/screenshot-stats.png)
--->
-> 📸 截图待补充：建议放一张海报墙（深色影院风）和一张观影统计图到 `docs/` 目录，再把上方注释里的图片链接打开。
+## 预览
+
+<p align="center">
+  <img src="docs/screenshot-home-dark.png" width="260" alt="深色影院风海报墙主页">
+  <img src="docs/screenshot-stats.png" width="260" alt="观影统计：片单海报条与年度最佳">
+  <img src="docs/screenshot-annual.png" width="260" alt="年度片单图">
+  <img src="docs/screenshot-home-light.png" width="260" alt="浅色模式主页">
+</p>
+
+<p align="center"><sub>深色影院风主页 · 观影统计 · 年度片单图 · 浅色模式（截图为演示数据）</sub></p>
 
 ## 功能
 
