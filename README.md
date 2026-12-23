@@ -52,6 +52,15 @@ python3 -m http.server 8000
 
 > 也可以不用 Actions：Settings → Pages → Source 选 **Deploy from a branch**，分支选 `main`、目录选 `/ (root)`，同样生效。
 
+## 装到手机桌面（像 App 一样用）
+
+Reel Diary 支持 PWA，不用下载、不用上架商店，添加到主屏幕后全屏打开、带图标，离线也能打开看已存的片单（TMDB 搜索与海报仍需联网）。
+
+- **iPhone / iPad（Safari）**：打开网页版链接 → 点底部「分享」→「添加到主屏幕」→「添加」
+- **安卓（Chrome 等）**：打开网页版链接 → 点右上角菜单 →「安装应用」或「添加到主屏幕」
+
+装好后桌面会出现 Reel Diary 图标，点开就是全屏应用。数据仍只存在这台设备的浏览器本地，换设备请用「设置」里的 JSON 导出 / 导入迁移。
+
 ## 部署到 Muse 空间
 
 用 Muse 的朋友可以把 Reel Diary 装到自己的 Muse 空间里，数据存在自己的空间、和网页版互不影响。复制下面这句话，发给你的 Muse 就行：
