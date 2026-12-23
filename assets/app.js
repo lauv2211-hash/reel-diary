@@ -852,25 +852,27 @@ async function generateAnnualPoster() {
   const sans = '-apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
   const M = 84;
 
-  g.fillStyle = gold; g.fillRect(M, 96, 44, 4);
+  g.fillStyle = gold; g.fillRect(M, 72, 44, 4);
   g.fillStyle = dim; g.font = `26px ${sans}`;
-  g.fillText('R E E L   D I A R Y', M, 150);
+  g.fillText('R E E L   D I A R Y', M, 122);
   g.fillStyle = ink; g.font = `500 76px ${serif}`;
-  g.fillText(cfg.title, M, 238);
+  g.fillText(cfg.title, M, 202);
 
   const stats = [[String(list.length), '部看完'], [String(hours), '小时观影'], [String(avg), '平均评分']];
   stats.forEach(([v, k], i) => {
     const x = M + i * ((W - M * 2) / 3);
-    g.fillStyle = ink; g.font = `64px ${serif}`; g.fillText(v, x, 356);
-    g.fillStyle = dim; g.font = `25px ${sans}`; g.fillText(k, x, 398);
+    g.fillStyle = ink; g.font = `64px ${serif}`; g.fillText(v, x, 312);
+    g.fillStyle = dim; g.font = `25px ${sans}`; g.fillText(k, x, 350);
   });
 
-  // collage 4x3
-  const gap = 16, cw = (W - M * 2 - gap * 3) / 4, ch = cw * 1.5;
+  // collage 4x3 — sized so collage + 年度最佳 5 rows + footer fit in 1920:
+  // collage 386..1332, heading 1392, rows 1436..1788, footer baseline 1844
+  const gap = 14, cw = 204, ch = cw * 1.5, collageY = 386;
+  const collageX = (W - (cw * 4 + gap * 3)) / 2;
   const loaded = await Promise.all(collage.map(loadPosterImage));
   if (gen !== annualGen) { loaded.forEach((l) => l && URL.revokeObjectURL(l.url)); return; }
   collage.forEach((t, i) => {
-    const x = M + (i % 4) * (cw + gap), y = 452 + Math.floor(i / 4) * (ch + gap);
+    const x = collageX + (i % 4) * (cw + gap), y = collageY + Math.floor(i / 4) * (ch + gap);
     // typographic fallback first, poster on top
     g.fillStyle = coverTone(t.title);
     roundRect(g, x, y, cw, ch, 14); g.fill();
@@ -886,18 +888,18 @@ async function generateAnnualPoster() {
     }
   });
 
-  let y = 452 + 3 * (ch + gap) + 64;
+  let y = collageY + 3 * ch + 2 * gap + 60;
   g.fillStyle = ink; g.font = `500 40px ${serif}`;
   g.fillText('年度最佳', M, y);
-  y += 26;
+  y += 24;
   g.strokeStyle = dark ? '#232329' : '#e3e3e7'; g.lineWidth = 2;
   g.beginPath(); g.moveTo(M, y); g.lineTo(W - M, y); g.stroke();
   const topImgs = await Promise.all(top.map(loadPosterImage));
   if (gen !== annualGen) { topImgs.forEach((l) => l && URL.revokeObjectURL(l.url)); return; }
   top.forEach((t, i) => {
-    const rowY = y + 30 + i * 104;
-    g.fillStyle = dim; g.font = `34px ${serif}`; g.fillText(String(i + 1), M, rowY + 52);
-    const px = M + 56, pw = 52, ph = 78;
+    const rowY = y + 20 + i * 72;
+    g.fillStyle = dim; g.font = `34px ${serif}`; g.fillText(String(i + 1), M, rowY + 44);
+    const px = M + 56, pw = 43, ph = 64;
     g.fillStyle = coverTone(t.title); roundRect(g, px, rowY, pw, ph, 7); g.fill();
     const l = topImgs[i];
     if (l) {
@@ -906,9 +908,9 @@ async function generateAnnualPoster() {
       URL.revokeObjectURL(l.url);
     }
     g.fillStyle = ink; g.font = `500 36px ${sans}`;
-    g.fillText(truncate(g, t.title, W - M * 2 - 340), px + pw + 26, rowY + 52);
+    g.fillText(truncate(g, t.title, W - M * 2 - 340), px + pw + 26, rowY + 44);
     g.fillStyle = gold; g.font = `30px ${sans}`; g.textAlign = 'right';
-    g.fillText('★'.repeat(t.rating || 0), W - M, rowY + 52);
+    g.fillText('★'.repeat(t.rating || 0), W - M, rowY + 44);
     g.textAlign = 'left';
   });
 
