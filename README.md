@@ -52,6 +52,19 @@ python3 -m http.server 8000
 
 > 也可以不用 Actions：Settings → Pages → Source 选 **Deploy from a branch**，分支选 `main`、目录选 `/ (root)`，同样生效。
 
+## 部署到 Muse 空间
+
+用 Muse 的朋友可以把 Reel Diary 装到自己的 Muse 空间里，数据存在自己的空间、和网页版互不影响。复制下面这句话，发给你的 Muse 就行：
+
+> 请把 Reel Diary 部署到我的 Muse 空间：仓库 https://github.com/lauv2211-hash/reel-diary ，在线预览 https://lauv2211-hash.github.io/reel-diary/ 。先读仓库里的 MUSE.md 建造说明，照着建一个等价空间（功能、UI 风格、数据模型都按里面来），初始为空片单，不要带入任何人的个人记录。
+
+你的 Muse 会照着 [MUSE.md](MUSE.md) 建空间。建好后配两样自己的东西即可：
+
+- **TMDB API Key**（免费，见下一节）：配好就能搜海报、看剧照；不配也能手动添加
+- **豆瓣主页 ID**：想导入豆瓣标记时填自己的主页 ID/链接，一键导入去重
+
+片单、评分、Key 都只在你自己的空间里，不会同步给任何人。
+
 ## TMDB API Key 申请（免费）
 
 搜海报、剧照、简介需要你自己的 TMDB Key，个人使用免费：
