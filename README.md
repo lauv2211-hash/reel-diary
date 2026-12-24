@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/media-generation-r-d-r-d-0-19832410-5c1e-4741-b626-49cdcb9664e8.webp" width="96" alt="Reel Diary 图标">
+  <img src="docs/icon.png" width="128" alt="Reel Diary 图标">
 </p>
 
 # Reel Diary
