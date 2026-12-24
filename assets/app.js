@@ -13,13 +13,13 @@ const KIND_LABEL = { movie: '电影', tv: '电视剧', anime: '动漫', variety:
 const STATUS_LABEL = { want: '想看', watching: '在看', done: '看过' };
 const KIND_ORDER = ['movie', 'tv', 'anime', 'variety'];
 const TMDB_IMG = 'https://image.tmdb.org/t/p/';
-const TMDB_API = 'https://api.themoviedb.org/3';
+const TMDB_API = 'https://api.tmdb.org/3';
 
 const state = {
   titles: load(LS_TITLES, []),
   settings: load(LS_SETTINGS, { tmdbKey: '' }),
   annual: load(LS_ANNUAL, {}), // { [year]: {title, collage:[id], top:[id]} }
-  tab: 'all',           // all | watching | want | done
+  tab: 'home',          // home | watching | want | done
   kind: 'all',
   query: '',
   sheet: null,          // {type, ...}
@@ -28,6 +28,9 @@ const state = {
   toast: '',
   showBackTop: false,
   refreshing: false,
+  daily: null, dailyIdx: 0, dailyLoading: false,
+  trending: null, trendWindow: 'day', trendLoading: false,
+  watchIdx: 0, wallLimit: 60,
 };
 
 function load(key, fallback) {
@@ -85,6 +88,9 @@ function normalizeTitle(raw) {
     runtimeMinutes: raw.runtimeMinutes || null,
     finishedAt: raw.finishedAt || null,      // ISO date yyyy-mm-dd
     stills: Array.isArray(raw.stills) ? raw.stills : null, // TMDB backdrop paths
+    bannerUrl: raw.bannerUrl || null,
+    seasonNumber: raw.seasonNumber || null,
+    awards: raw.awards || null,
     createdAt: raw.createdAt || new Date().toISOString(),
     updatedAt: raw.updatedAt || new Date().toISOString(),
   };
@@ -108,7 +114,7 @@ function sortedTitles(list) {
 function filteredTitles() {
   const q = state.query.trim().toLowerCase();
   return sortedTitles(state.titles.filter((t) => {
-    if (state.tab !== 'all' && t.status !== state.tab) return false;
+    if (state.tab !== 'home' && t.status !== state.tab) return false;
     if (state.kind !== 'all' && t.kind !== state.kind) return false;
     if (q && !`${t.title} ${t.review} ${t.genre} ${t.note}`.toLowerCase().includes(q)) return false;
     return true;
@@ -165,132 +171,268 @@ const app = document.getElementById('app');
 function render() {
   const year = new Date().getFullYear();
   const doneThisYear = state.titles.filter((t) => t.status === 'done' && (t.finishedAt || '').startsWith(String(year))).length;
-  const counts = {
-    all: state.titles.length,
-    watching: state.titles.filter((t) => t.status === 'watching').length,
-    want: state.titles.filter((t) => t.status === 'want').length,
-    done: state.titles.filter((t) => t.status === 'done').length,
-  };
-  const featured = state.titles.find((t) => t.status === 'watching');
-  const list = filteredTitles();
-
+  const home = state.tab === 'home';
   app.innerHTML = `
   <div class="wrap">
     <header class="top">
-      <div class="brand">
-        <h1 class="serif">Reel Diary</h1>
-        <p><span class="tick"></span>影视剧记录 · ${year} 年已看 ${doneThisYear} 部</p>
-      </div>
+      <div class="brand"><h1 class="serif">Reel Diary</h1>
+        <p>${year} 年已看 ${doneThisYear} 部</p></div>
       <div class="icon-btns">
         <button class="icon-btn ${state.refreshing ? 'spinning' : ''}" data-act="refresh" aria-label="刷新" title="刷新">${ICON.refresh}</button>
         <button class="icon-btn" data-act="theme" aria-label="切换深浅色" title="切换深浅色">${isDark() ? ICON.sun : ICON.moon}</button>
         <button class="icon-btn" data-act="settings" aria-label="设置" title="设置">${ICON.gear}</button>
       </div>
     </header>
-
-    <div class="search-row">
-      <div class="search-pill">
-        ${ICON.search}
-        <input id="local-search" type="search" placeholder="搜索片名、短评…" value="${esc(state.query)}" aria-label="搜索本地片单">
-        <button class="tmdb-btn" data-act="tmdb-open" title="搜 TMDB 添加">TMDB</button>
-      </div>
-      <button class="add-btn" data-act="add">${ICON.plus}添加</button>
-    </div>
-
-    <nav class="tabs" aria-label="状态筛选">
-      ${[['all', '全部'], ['watching', '在看'], ['want', '想看'], ['done', '看过']].map(([k, label]) => `
-        <button class="tab ${state.tab === k ? 'active' : ''}" data-act="tab" data-v="${k}">${label}<span class="n">${counts[k]}</span></button>`).join('')}
+    <div class="search-row"><div class="search-pill">${ICON.search}
+      <input id="local-search" type="search" placeholder="搜索片名、短评…" value="${esc(state.query)}" aria-label="搜索本地片单">
+      <button class="tmdb-btn" data-act="tmdb-open" title="搜 TMDB">TMDB</button></div></div>
+    <nav class="tabs" aria-label="页面">
+      ${[['home', '首页'], ['watching', '在看'], ['want', '想看'], ['done', '看过']].map(([k, l]) =>
+        `<button class="tab ${state.tab === k ? 'active' : ''}" data-act="tab" data-v="${k}">${l}</button>`).join('')}
     </nav>
-
-    <div class="chip-row">
-      <button class="chip ${state.kind === 'all' ? 'active' : ''}" data-act="kind" data-v="all">全部类型</button>
-      ${KIND_ORDER.map((k) => `<button class="chip ${state.kind === k ? 'active' : ''}" data-act="kind" data-v="${k}">${KIND_LABEL[k]}</button>`).join('')}
+    <div class="tool-row ${home ? 'home' : ''}">
+      ${home ? '' : `<div class="chip-row">
+        <button class="chip ${state.kind === 'all' ? 'active' : ''}" data-act="kind" data-v="all">全部</button>
+        ${KIND_ORDER.map((k) => `<button class="chip ${state.kind === k ? 'active' : ''}" data-act="kind" data-v="${k}">${KIND_LABEL[k]}</button>`).join('')}
+      </div>`}
       <span class="spacer"></span>
-      <button class="tool-btn" data-act="douban-open">${ICON.download}豆瓣导入</button>
+      <button class="tool-btn discover-btn" data-act="discover-open">◎ 发现</button>
       <button class="tool-btn" data-act="stats-open">${ICON.chart}观影统计</button>
     </div>
-
-    ${featured && state.tab === 'all' && !state.query ? featuredHTML(featured) : ''}
-
-    ${list.length ? `<main class="wall">${list.map((t, i) => cardHTML(t, i)).join('')}</main>`
-      : emptyHTML()}
-
-    <footer>
-      Reel Diary · 数据保存在你的浏览器本地<br>
-      影视数据来源 TMDB · This product uses the TMDB API but is not endorsed or certified by TMDB.
-    </footer>
+    ${home ? homeHTML() : pageHTML()}
+    <footer>Reel Diary · 数据保存在你的浏览器本地<br>
+      影视数据来源 TMDB · This product uses the TMDB API but is not endorsed or certified by TMDB.</footer>
   </div>
-  <div id="sheet-root"></div>
-  <div id="toast-root"></div>
+  <div id="sheet-root"></div><div id="toast-root"></div>
   ${state.showBackTop && !state.sheet ? '<button class="backtop" data-act="backtop" aria-label="回到顶部">↑</button>' : ''}`;
-
   const search = document.getElementById('local-search');
   search.addEventListener('input', () => {
-    state.query = search.value;
-    const pos = search.selectionStart;
-    render();
+    state.query = search.value; state.wallLimit = 60;
+    if (state.tab === 'home') return; // 首页搜索不出结果，只过滤后面三页
+    const pos = search.selectionStart; render();
     const again = document.getElementById('local-search');
-    again.focus();
-    again.setSelectionRange(pos, pos);
+    again.focus(); again.setSelectionRange(pos, pos);
   });
   search.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && state.query.trim()) openTmdb(state.query.trim());
   });
-  renderSheet();
-  renderToast();
+  bindHome(); bindWatchCards();
+  renderSheet(); renderToast();
 }
 
-function featuredHTML(t) {
-  const bg = t.backdropUrl || t.posterUrl;
+/* ----- home: 每日推荐 + 热门 ----- */
+const LS_CACHE = 'reel-diary-cache-v1';
+function cacheGet(k, ttl) {
+  try { const c = load(LS_CACHE, {})[k]; return c && Date.now() - c.at < ttl ? c.v : null; } catch { return null; }
+}
+function cacheSet(k, v) { const c = load(LS_CACHE, {}); c[k] = { at: Date.now(), v }; save(LS_CACHE, c); }
+const mapTmdbItem = (r, type) => ({
+  tmdbId: r.id, mediaType: type || r.media_type,
+  title: r.title || r.name || '未命名',
+  year: Number((r.release_date || r.first_air_date || '').slice(0, 4)) || null,
+  posterPath: r.poster_path, backdropPath: r.backdrop_path,
+  overview: r.overview || '', voteAverage: r.vote_average || null,
+  genreIds: r.genre_ids || [], date: r.release_date || r.first_air_date || '',
+});
+function homeHTML() {
+  const d = state.daily, tr = state.trending;
+  return `
+  <div class="section-head"><h2>每日推荐</h2></div>
+  ${d && d.length ? `<section class="daily" aria-label="每日推荐">
+      <div class="daily-track" style="transform:translateX(-${state.dailyIdx * 100}%)">
+      ${d.map((r) => `<article class="daily-slide">
+        ${r.backdropPath || r.posterPath ? `<img class="bg" src="${TMDB_IMG}w1280${esc(r.backdropPath || r.posterPath)}" alt="">` : ''}
+        <div class="veil"></div><div class="inner">
+          <h3 class="serif">${esc(r.title)}</h3>
+          <div class="meta">${[r.mediaType === 'movie' ? '电影' : '电视剧', r.year, r.voteAverage ? `TMDB ${r.voteAverage.toFixed(1)}` : ''].filter(Boolean).join(' · ')}</div>
+          ${r.overview ? `<p class="ov">${esc(r.overview)}</p>` : ''}
+          <button class="btn-ghost" data-act="tmdb-detail" data-tmdb="${r.tmdbId}" data-type="${r.mediaType}">查看详情</button>
+        </div></article>`).join('')}
+      </div></section>
+    <div class="dots">${d.map((_, i) => `<button class="dot ${i === state.dailyIdx ? 'active' : ''}" data-act="daily-dot" data-v="${i}" aria-label="第 ${i + 1} 部"></button>`).join('')}</div>`
+    : `<div class="home-note">${state.settings.tmdbKey ? '正在为你挑今天的片子…' : '在设置里填 TMDB Key，首页就会有每日推荐和热门。'}</div>`}
+  <div class="section-head"><h2>热门</h2>
+    <div class="trend-toggle">
+      ${[['day', '今日'], ['week', '本周']].map(([k, l]) => `<button class="${state.trendWindow === k ? 'active' : ''}" data-act="trend-window" data-v="${k}">${l}</button>`).join('')}
+    </div>
+    <span class="spacer"></span>
+    <button class="arrow-btn" data-act="trend-scroll" data-v="-1" aria-label="向左">‹</button>
+    <button class="arrow-btn" data-act="trend-scroll" data-v="1" aria-label="向右">›</button>
+  </div>
+  ${tr && tr.length ? `<div class="trend-row" id="trend-row">${tr.map((r) => {
+      const marked = state.titles.find((t) => t.tmdbId === r.tmdbId && t.tmdbType === r.mediaType);
+      return `<button class="trend-card" data-act="tmdb-detail" data-tmdb="${r.tmdbId}" data-type="${r.mediaType}">
+        <div class="poster">${r.posterPath ? `<img src="${TMDB_IMG}w342${esc(r.posterPath)}" alt="" loading="lazy">` : `<div class="cover"><span class="t serif">${esc(r.title)}</span></div>`}
+        ${marked ? `<span class="badge">${STATUS_LABEL[marked.status]}</span>` : ''}</div>
+        <h3>${esc(r.title)}</h3><div class="meta">${esc(r.date)}${r.voteAverage ? ` · ★ ${r.voteAverage.toFixed(1)}` : ''}</div>
+      </button>`; }).join('')}</div>`
+    : `<div class="home-note">${state.settings.tmdbKey ? '热门加载中…' : ''}</div>`}`;
+}
+let dailyTimer = null;
+function bindHome() {
+  clearInterval(dailyTimer);
+  if (state.tab !== 'home') return;
+  loadHome();
+  if (state.daily?.length > 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    dailyTimer = setInterval(() => {
+      if (state.sheet || state.tab !== 'home') return;
+      state.dailyIdx = (state.dailyIdx + 1) % state.daily.length;
+      const track = document.querySelector('.daily-track');
+      if (track) track.style.transform = `translateX(-${state.dailyIdx * 100}%)`;
+      document.querySelectorAll('.dot').forEach((el, i) => el.classList.toggle('active', i === state.dailyIdx));
+    }, 5000);
+  }
+}
+async function loadHome() {
+  if (!state.settings.tmdbKey.trim()) return;
+  if (!state.trending && !state.trendLoading) loadTrending();
+  if (!state.daily && !state.dailyLoading) {
+    state.dailyLoading = true;
+    try {
+      const today = todayISO();
+      let picks = cacheGet('daily-' + today, 36e5 * 24);
+      if (!picks) {
+        const seeds = state.titles.filter((t) => t.status === 'done' && t.rating >= 4 && t.tmdbId);
+        if (seeds.length) {
+          const seed = seeds[[...today].reduce((a, c) => a + c.charCodeAt(0), 0) % seeds.length];
+          const data = await tmdbFetch(`/${seed.tmdbType || 'movie'}/${seed.tmdbId}/recommendations`);
+          picks = (data.results || []).slice(0, 5).map((r) => mapTmdbItem(r, seed.tmdbType || 'movie'));
+        }
+        if (!picks?.length) {
+          const data = await tmdbFetch('/trending/all/day');
+          picks = (data.results || []).filter((r) => r.media_type !== 'person').slice(0, 5).map((r) => mapTmdbItem(r));
+        }
+        cacheSet('daily-' + today, picks);
+      }
+      state.daily = picks;
+    } catch { state.daily = []; }
+    state.dailyLoading = false;
+    if (state.tab === 'home' && !state.sheet) render();
+  }
+}
+async function loadTrending() {
+  state.trendLoading = true;
+  const w = state.trendWindow;
+  try {
+    let items = cacheGet('trend-' + w, w === 'day' ? 36e5 * 6 : 36e5 * 24);
+    if (!items) {
+      const data = await tmdbFetch(`/trending/all/${w}`);
+      items = (data.results || []).filter((r) => r.media_type === 'movie' || r.media_type === 'tv').map((r) => mapTmdbItem(r));
+      cacheSet('trend-' + w, items);
+    }
+    if (state.trendWindow === w) state.trending = items;
+  } catch { state.trending = []; }
+  state.trendLoading = false;
+  if (state.tab === 'home' && !state.sheet) render();
+}
+
+/* ----- 在看 / 想看 / 看过 ----- */
+function pageHTML() {
+  const list = filteredTitles();
+  if (!list.length) return emptyHTML();
+  if (state.tab === 'watching' && state.kind === 'all' && !state.query.trim()) return watchCarouselHTML(list);
+  if (state.tab === 'watching') return `<div class="section-head"><h2>正在追${state.kind !== 'all' ? ' · ' + KIND_LABEL[state.kind] : ''}</h2></div>
+    <div class="watch-cards">${list.map(watchCardHTML).join('')}</div>`;
+  if (state.tab === 'want') {
+    const mins = list.reduce((s, t) => s + (t.runtimeMinutes || (t.kind === 'movie' ? 110 : 45 * (t.totalEpisodes || 1))), 0);
+    return `<div class="section-head"><h2>想看清单</h2><span class="head-note">${list.length} 部 · 约 ${Math.round(mins / 60)} 小时</span></div>
+    <div class="want-list">${list.map((t, i) => `<article class="want-row">
+      <span class="want-num serif">${String(i + 1).padStart(2, '0')}</span>
+      <button class="want-poster" data-act="detail" data-id="${t.id}">${posterHTML(t, true)}</button>
+      <div class="want-info"><h3>${esc(t.title)}</h3>
+        <div class="meta">${[t.year, KIND_LABEL[t.kind], t.runtimeMinutes ? `${t.runtimeMinutes} 分钟` : '', t.tmdbRating ? `TMDB ${t.tmdbRating.toFixed(1)}` : ''].filter(Boolean).join(' · ')}</div>
+        ${t.overview ? `<p class="ov">${esc(t.overview)}</p>` : ''}</div>
+      <button class="btn secondary want-start" data-act="start-watch" data-id="${t.id}">开始看</button>
+    </article>`).join('')}</div>`;
+  }
+  const shown = list.slice(0, state.wallLimit);
+  return `<main class="wall">${shown.map((t, i) => cardHTML(t, i)).join('')}</main>
+    ${list.length > shown.length ? `<div class="more-row"><button class="btn secondary" data-act="wall-more">加载更多（${shown.length} / ${list.length}）</button></div>` : ''}`;
+}
+function watchCarouselHTML(list) {
+  state.watchIdx = Math.min(state.watchIdx, list.length - 1);
+  const t = list[state.watchIdx];
+  const bg = t.bannerUrl || t.backdropUrl || t.posterUrl;
   const pt = progressText(t);
-  return `<section class="featured" aria-label="正在追">
-    ${bg ? `<img class="bg" src="${esc(bg)}" alt="">` : ''}
-    <div class="veil"></div>
-    <div class="inner">
-      <div class="eyebrow">正在追 · Now Watching</div>
+  return `<div class="section-head"><h2>正在追</h2><span class="head-note">${state.watchIdx + 1} / ${list.length}</span></div>
+  <section class="featured watch-banner" id="watch-banner">
+    ${bg ? `<img class="bg kenburns" src="${esc(bg)}" alt="">` : ''}<div class="veil"></div><div class="sheen"></div>
+    <div class="inner rise">
       <h2 class="serif">${esc(t.title)}</h2>
       <div class="meta">${[t.year, KIND_LABEL[t.kind], (t.genre || '').split(/[·/、]/)[0], pt].filter(Boolean).join(' · ')}</div>
+      ${t.overview ? `<p class="ov">${esc(t.overview)}</p>` : ''}
       <div class="actions">
         ${t.kind !== 'movie' ? `<button class="btn-gold" data-act="episode-plus" data-id="${t.id}">看完一集 +1</button>` : ''}
         <button class="btn-ghost" data-act="detail" data-id="${t.id}">详情</button>
-      </div>
-      ${progressBar(t, true)}
+      </div>${progressBar(t, true)}
     </div>
-  </section>`;
+    ${list.length > 1 ? `<button class="banner-nav prev" data-act="watch-nav" data-v="-1" aria-label="上一部">‹</button>
+    <button class="banner-nav next" data-act="watch-nav" data-v="1" aria-label="下一部">›</button>` : ''}
+  </section>
+  ${list.length > 1 ? `<div class="dots">${list.map((_, i) => `<button class="dot ${i === state.watchIdx ? 'active' : ''}" data-act="watch-dot" data-v="${i}" aria-label="第 ${i + 1} 部"></button>`).join('')}</div>` : ''}`;
 }
-
+function watchCardHTML(t) {
+  const pt = progressText(t);
+  const stills = t.stills?.length ? t.stills : (t.backdropUrl ? [null] : []);
+  return `<article class="watch-card">
+    <button class="watch-poster" data-act="detail" data-id="${t.id}">${posterHTML(t, true)}</button>
+    <div class="watch-info"><h3>${esc(t.title)}</h3>
+      <div class="meta">${[t.year, (t.genre || '').split(/[·/、]/)[0], t.tmdbRating ? `TMDB ${t.tmdbRating.toFixed(1)}` : ''].filter(Boolean).join(' · ')}</div>
+      ${pt ? `<div class="meta">${pt}</div>${progressBar(t)}` : ''}
+      ${t.kind !== 'movie' ? `<button class="mini" data-act="episode-plus" data-id="${t.id}">看完一集 +1</button>` : ''}
+    </div>
+    ${stills.length ? `<div class="watch-stills-wrap"><div class="watch-stills">
+      ${stills.map((p, i) => p ? `<button data-act="still" data-id="${t.id}" data-v="${i}"><img src="${TMDB_IMG}w300${esc(p)}" alt="" loading="lazy"></button>`
+        : `<img src="${esc(t.backdropUrl)}" alt="" loading="lazy">`).join('')}
+      </div><input type="range" class="stills-range" min="0" max="100" value="0" aria-label="滚动剧照"></div>` : ''}
+  </article>`;
+}
+function bindWatchCards() {
+  document.querySelectorAll('.watch-stills-wrap').forEach((wrap) => {
+    const strip = wrap.querySelector('.watch-stills'), range = wrap.querySelector('.stills-range');
+    if (!strip || !range) return;
+    const max = () => Math.max(1, strip.scrollWidth - strip.clientWidth);
+    range.addEventListener('input', () => { strip.scrollLeft = max() * range.value / 100; });
+    strip.addEventListener('scroll', () => { range.value = strip.scrollLeft / max() * 100; }, { passive: true });
+  });
+  const banner = document.getElementById('watch-banner');
+  if (banner) {
+    let x0 = null;
+    banner.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+    banner.addEventListener('touchend', (e) => {
+      if (x0 == null) return;
+      const dx = e.changedTouches[0].clientX - x0;
+      if (Math.abs(dx) > 48) document.querySelector(`[data-act="watch-nav"][data-v="${dx < 0 ? 1 : -1}"]`)?.click();
+      x0 = null;
+    }, { passive: true });
+  }
+  // fetch stills for watching cards lazily
+  if (state.tab === 'watching' && state.settings.tmdbKey) {
+    state.titles.filter((t) => t.status === 'watching' && t.stills === null && t.tmdbId)
+      .slice(0, 6).forEach((t) => fetchStills(t).then(() => { if (state.tab === 'watching' && !state.sheet) render(); }));
+  }
+}
 function cardHTML(t, i) {
   const pt = progressText(t);
   const genre1 = (t.genre || '').split(/[·/、,，]/).map((s) => s.trim()).filter(Boolean)[0];
   const meta = [t.year, genre1].filter(Boolean).join(' · ');
-  const badge = t.status !== 'done'
-    ? `<span class="badge ${t.status === 'want' ? 'want' : ''}">${STATUS_LABEL[t.status]}</span>` : '';
   return `<button class="card" data-act="detail" data-id="${t.id}" style="animation-delay:${Math.min(i, 18) * 35}ms" aria-label="《${esc(t.title)}》详情">
-    <div class="poster">${posterHTML(t)}${badge}</div>
+    <div class="poster">${posterHTML(t)}</div>
     <h3>${esc(t.title)}</h3>
     ${meta ? `<div class="meta">${esc(meta)}</div>` : ''}
     ${starsHTML(t.rating)}
     ${pt ? `<div class="prog-text">${pt}</div>${progressBar(t)}` : ''}
   </button>`;
 }
-
 function emptyHTML() {
   if (state.titles.length === 0) {
-    return `<div class="empty">
-      <div class="serif">片单还是空的</div>
-      <p>搜 TMDB 添加第一部，或者把豆瓣标记导进来。所有数据只存在你的浏览器里，不上传任何服务器。</p>
-      <div class="row">
-        <button class="btn" data-act="tmdb-open">搜 TMDB 添加</button>
-        <button class="btn secondary" data-act="douban-open">豆瓣导入</button>
-        <button class="btn secondary" data-act="demo">载入演示数据</button>
-      </div>
-    </div>`;
+    return `<div class="empty"><div class="serif">片单还是空的</div>
+      <p>搜 TMDB 添加第一部。所有数据只存在你的浏览器里，不上传任何服务器。</p>
+      <div class="row"><button class="btn" data-act="tmdb-open">搜 TMDB 添加</button></div></div>`;
   }
-  return `<div class="empty">
-    <div class="serif">这里还没有片子</div>
+  return `<div class="empty"><div class="serif">这里还没有片子</div>
     <p>${state.query ? `没有找到「${esc(state.query)}」，换个关键词，或者去 TMDB 搜搜看。` : '这个筛选下暂时是空的。'}</p>
-    ${state.query ? '<div class="row"><button class="btn" data-act="tmdb-open">去 TMDB 搜</button></div>' : ''}
-  </div>`;
+    ${state.query ? '<div class="row"><button class="btn" data-act="tmdb-open">去 TMDB 搜</button></div>' : ''}</div>`;
 }
 
 function renderToast() {
@@ -309,14 +451,16 @@ function renderSheet() {
   if (!s) { root.innerHTML = ''; return; }
   const builders = {
     detail: detailSheet, edit: editSheet, tmdb: tmdbSheet,
-    stats: statsSheet, douban: doubanSheet, settings: settingsSheet,
+    stats: statsSheet, settings: settingsSheet,
     pick: pickSheet, annualEdit: annualEditSheet,
+    season: seasonSheet, tmdbDetail: tmdbDetailSheet, discover: discoverSheet,
   };
   root.innerHTML = (builders[s.type] || (() => ''))(s);
   const binders = {
     detail: bindDetail, edit: bindEdit, tmdb: bindTmdb,
-    stats: bindStats, douban: bindDouban, settings: bindSettings,
+    stats: bindStats, settings: bindSettings,
     pick: bindPick, annualEdit: bindAnnualEdit,
+    season: bindSeason, tmdbDetail: bindTmdbDetail, discover: bindDiscover,
   };
   (binders[s.type] || (() => {}))(s);
 }
@@ -360,6 +504,7 @@ function detailSheet(s) {
       <div class="sheet-actions"><button class="btn" data-act="episode-plus" data-id="${t.id}">看完一集 +1</button></div>` : ''}
     ${t.review ? `<div class="section-label"><b>—</b> 我的短评</div><div class="review-box">${esc(t.review)}</div>` : ''}
     ${t.overview ? `<div class="section-label"><b>—</b> 简介 · 来源 TMDB</div><p class="overview">${esc(t.overview)}</p>` : ''}
+    <div id="awards-slot">${awardsHTML(t)}</div>
     <div id="stills-slot">${stillsHTML(t)}</div>
     ${t.note ? `<div class="section-label"><b>—</b> 备注</div><p class="overview">${esc(t.note)}</p>` : ''}
     <div class="sheet-actions">
@@ -379,10 +524,14 @@ function stillsHTML(t) {
 }
 function bindDetail(s) {
   const t = byId(s.id);
-  if (!t || t.stills !== null || !t.tmdbId || !state.settings.tmdbKey) return;
-  fetchStills(t).then(() => {
+  if (!t || !t.tmdbId || !state.settings.tmdbKey) return;
+  if (t.stills === null) fetchStills(t).then(() => {
     const slot = document.getElementById('stills-slot');
     if (slot && state.sheet?.type === 'detail' && state.sheet.id === t.id) slot.innerHTML = stillsHTML(t);
+  });
+  if (!t.awards) fetchAwards(t).then(() => {
+    const slot = document.getElementById('awards-slot');
+    if (slot && state.sheet?.type === 'detail' && state.sheet.id === t.id) slot.innerHTML = awardsHTML(t);
   });
 }
 async function fetchStills(t) {
@@ -398,7 +547,7 @@ async function fetchStills(t) {
 function editSheet(s) {
   const t = s.id ? byId(s.id) : null;
   const d = s.draft || t || normalizeTitle({});
-  return sheetShell(t ? '编辑' : '手动添加', t ? '' : '也可以点顶部 TMDB 搜索添加，自动带海报', `
+  return sheetShell('编辑', '', `
   <form id="edit-form">
     <div class="field"><label>片名 *</label><input name="title" required value="${esc(d.title === '未命名' ? '' : d.title)}" placeholder="比如：寄生虫"></div>
     <div class="grid2">
@@ -515,24 +664,23 @@ async function tmdbFetch(path, params = {}) {
   return res.json();
 }
 function openTmdb(query = '', rematchId = null) {
-  openSheet({ type: 'tmdb', query, rematchId, results: null, loading: false, error: '' });
+  openSheet({ type: 'tmdb', query, rematchId, results: null, loading: false, error: '', filter: 'all', shown: 8 });
   if (query) runTmdbSearch(query);
 }
 function tmdbSheet(s) {
   const hasKey = !!state.settings.tmdbKey.trim();
   let body;
   if (!hasKey) {
-    body = `<div class="notice warn">
-      还没有填 TMDB API Key。TMDB 免费开放给个人使用，申请一个填进来就能搜海报、剧照和简介了。
-    </div>
+    body = `<div class="notice warn">还没有填 TMDB API Key。TMDB 免费开放给个人使用，申请一个填进来就能搜海报、剧照和简介了。</div>
     <p class="hint">申请步骤：注册 TMDB 账号 → 设置 → API → 申请 Developer（免费）→ 复制 API Key（v3）。<br>
     <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">打开 TMDB API 设置页 ↗</a></p>
     <div class="sheet-actions"><button class="btn" data-act="settings">去设置里填 Key</button></div>`;
   } else {
-    body = `
-    <div class="search-pill" style="margin-bottom:8px">
-      ${ICON.search}
-      <input id="tmdb-input" type="search" placeholder="搜电影、电视剧、动漫…" value="${esc(s.query)}" aria-label="TMDB 搜索片名" autocomplete="off">
+    body = `<div class="search-pill" style="margin-bottom:10px">${ICON.search}
+      <input id="tmdb-input" type="search" placeholder="搜电影、电视剧、动漫…" value="${esc(s.query)}" aria-label="TMDB 搜索" autocomplete="off"></div>
+    <div class="chip-row" style="margin-bottom:6px">
+      ${[['all', '全部'], ['movie', '电影'], ['tv', '电视剧']].map(([k, l]) =>
+        `<button class="chip ${s.filter === k ? 'active' : ''}" data-act="tmdb-filter" data-v="${k}">${l}</button>`).join('')}
     </div>
     <div id="tmdb-results">${tmdbResultsHTML(s)}</div>
     <p class="hint" style="margin-top:16px">数据来源 TMDB · This product uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
@@ -544,29 +692,24 @@ function tmdbResultsHTML(s) {
   if (s.error === 'BAD_KEY') return '<p class="center-note">TMDB Key 不对，检查一下设置里填的 Key。</p>';
   if (s.error) return `<p class="center-note">搜索失败（${esc(s.error)}），检查网络再试试。</p>`;
   if (!s.results) return '<p class="center-note">输入片名开始搜索，停顿一下会自动搜。</p>';
-  if (!s.results.length) return `<p class="center-note">TMDB 里没找到「${esc(s.query)}」，换个名字试试。</p>`;
-  return s.results.map((r) => {
+  const list = s.results.filter((r) => s.filter === 'all' || r.mediaType === s.filter);
+  if (!list.length) return `<p class="center-note">TMDB 里没找到「${esc(s.query)}」，换个名字试试。</p>`;
+  const shown = list.slice(0, s.shown);
+  return shown.map((r) => {
     const existing = state.titles.find((t) => t.tmdbId === r.tmdbId && t.tmdbType === r.mediaType);
     const meta = [r.year, r.mediaType === 'movie' ? '电影' : '电视剧', r.voteAverage ? `TMDB ${r.voteAverage.toFixed(1)}` : ''].filter(Boolean).join(' · ');
     let ops;
-    if (s.rematchId) {
-      ops = `<button class="mini done" data-act="tmdb-rematch-pick" data-tmdb="${r.tmdbId}" data-type="${r.mediaType}">换成这部</button>`;
-    } else if (existing) {
-      ops = `<span class="mini done">已在片单 · ${STATUS_LABEL[existing.status]}</span>`;
-    } else {
-      ops = ['want', 'watching', 'done'].map((k) =>
-        `<button class="mini" data-act="tmdb-add" data-tmdb="${r.tmdbId}" data-type="${r.mediaType}" data-v="${k}">${STATUS_LABEL[k]}</button>`).join('');
-    }
+    if (s.rematchId) ops = `<button class="mini done" data-act="tmdb-rematch-pick" data-tmdb="${r.tmdbId}" data-type="${r.mediaType}">换成这部</button>`;
+    else if (existing) ops = `<span class="mini done">已在片单 · ${STATUS_LABEL[existing.status]}</span>`;
+    else ops = ['want', 'watching', 'done'].map((k) =>
+      `<button class="mini" data-act="tmdb-add" data-tmdb="${r.tmdbId}" data-type="${r.mediaType}" data-v="${k}">${STATUS_LABEL[k]}</button>`).join('');
     return `<div class="result">
-      <div class="rp">${r.posterPath ? `<img src="${TMDB_IMG}w185${esc(r.posterPath)}" alt="" loading="lazy">` : ''}</div>
-      <div style="flex:1;min-width:0">
-        <h4>${esc(r.title)}</h4>
-        <div class="meta">${esc(meta)}</div>
-        ${r.overview ? `<div class="ov">${esc(r.overview)}</div>` : ''}
-        <div class="ops">${ops}</div>
-      </div>
-    </div>`;
-  }).join('');
+      <button class="rp" data-act="tmdb-detail" data-tmdb="${r.tmdbId}" data-type="${r.mediaType}">${r.posterPath ? `<img src="${TMDB_IMG}w185${esc(r.posterPath)}" alt="" loading="lazy">` : ''}</button>
+      <div style="flex:1;min-width:0"><h4>${esc(r.title)}</h4><div class="meta">${esc(meta)}</div>
+        ${r.overview ? `<div class="ov">${esc(r.overview)}</div>` : ''}<div class="ops">${ops}</div></div></div>`;
+  }).join('') + (list.length > shown.length
+    ? `<div class="more-row"><button class="btn secondary" data-act="tmdb-more">查看更多（${shown.length} / ${list.length}）</button></div>`
+    : `<p class="center-note">共 ${list.length} 部</p>`);
 }
 let tmdbDebounce = null;
 function bindTmdb(s) {
@@ -574,8 +717,7 @@ function bindTmdb(s) {
   if (!input) return;
   input.focus();
   input.addEventListener('input', () => {
-    s.query = input.value;
-    clearTimeout(tmdbDebounce);
+    s.query = input.value; clearTimeout(tmdbDebounce);
     const q = input.value.trim();
     if (!q) { s.results = null; refreshTmdbResults(); return; }
     tmdbDebounce = setTimeout(() => runTmdbSearch(q), 600);
@@ -587,26 +729,48 @@ function bindTmdb(s) {
 function refreshTmdbResults() {
   const slot = document.getElementById('tmdb-results');
   if (slot && state.sheet?.type === 'tmdb') slot.innerHTML = tmdbResultsHTML(state.sheet);
+  else if (state.sheet?.type === 'tmdb') renderSheet();
+}
+function parsePrecise(q) {
+  let title = q, year = null, type = null;
+  const tm = q.match(/《([^》]+)》/); if (tm) title = tm[1];
+  const ym = q.match(/[（(](\d{4})[）)]/); if (ym) year = Number(ym[1]);
+  if (/[（(]电影[）)]/.test(q)) type = 'movie';
+  if (/[（(]电视剧[）)]/.test(q)) type = 'tv';
+  if (!tm) title = q.replace(/[（(][^）)]*[）)]/g, '').trim() || q;
+  return { title, year, type, exact: !!tm };
+}
+async function searchType(type, q, year, adult) {
+  const params = { query: q, include_adult: adult ? 'true' : 'false' };
+  if (year) params[type === 'movie' ? 'primary_release_year' : 'first_air_date_year'] = String(year);
+  const data = await tmdbFetch(`/search/${type}`, params);
+  return (data.results || []).map((r) => mapTmdbItem(r, type));
 }
 async function runTmdbSearch(q) {
   const s = state.sheet;
   if (!s || s.type !== 'tmdb' || !q) return;
-  s.loading = true; s.error = ''; s.query = q;
+  s.loading = true; s.error = ''; s.query = q; s.shown = 8;
   refreshTmdbResults();
   try {
-    const data = await tmdbFetch('/search/multi', { query: q, include_adult: 'false', page: '1' });
-    s.results = (data.results || [])
-      .filter((r) => r.media_type === 'movie' || r.media_type === 'tv')
-      .slice(0, 20)
-      .map((r) => ({
-        tmdbId: r.id, mediaType: r.media_type,
-        title: r.title || r.name || '未命名',
-        year: Number((r.release_date || r.first_air_date || '').slice(0, 4)) || null,
-        posterPath: r.poster_path, backdropPath: r.backdrop_path,
-        overview: r.overview || '', voteAverage: r.vote_average || null,
-        genreIds: r.genre_ids || [],
-      }));
-    s._raw = data.results;
+    const { title, year, type, exact } = parsePrecise(q);
+    let movies = [], tvs = [];
+    if (type !== 'tv') movies = await searchType('movie', title, year, false);
+    if (type !== 'movie') tvs = await searchType('tv', title, year, false);
+    if (!movies.length && !tvs.length) { // adult-flagged titles need include_adult
+      if (type !== 'tv') movies = await searchType('movie', title, year, true);
+      if (type !== 'movie') tvs = await searchType('tv', title, year, true);
+    }
+    if (exact) {
+      const eq = (r) => r.title === title;
+      if (movies.some(eq) || tvs.some(eq)) { movies = movies.filter(eq); tvs = tvs.filter(eq); }
+    }
+    let list = [];
+    for (let i = 0; i < Math.max(movies.length, tvs.length); i++) {
+      if (movies[i]) list.push(movies[i]);
+      if (tvs[i]) list.push(tvs[i]);
+    }
+    if (!list.length) list = await directorSearch(title, type);
+    s.results = list;
   } catch (err) {
     s.error = err.message === 'BAD_KEY' ? 'BAD_KEY' : '网络错误';
     s.results = null;
@@ -614,45 +778,101 @@ async function runTmdbSearch(q) {
   s.loading = false;
   refreshTmdbResults();
 }
-async function tmdbDetail(tmdbId, mediaType) {
-  const d = await tmdbFetch(`/${mediaType}/${tmdbId}`);
+async function directorSearch(name, type) {
+  try {
+    const data = await tmdbFetch('/search/person', { query: name });
+    const person = (data.results || [])[0];
+    if (!person) return [];
+    const credits = await tmdbFetch(`/person/${person.id}/combined_credits`);
+    return (credits.crew || [])
+      .filter((c) => c.job === 'Director' && (c.media_type === 'movie' || c.media_type === 'tv'))
+      .filter((c) => !type || c.media_type === type)
+      .sort((a, b) => (b.popularity || 0) - (a.popularity || 0))
+      .map((c) => mapTmdbItem(c, c.media_type));
+  } catch { return []; }
+}
+async function tmdbDetailRaw(tmdbId, mediaType) {
+  return tmdbFetch(`/${mediaType}/${tmdbId}`);
+}
+function detailToTitle(d, mediaType) {
   const isMovie = mediaType === 'movie';
   const genreNames = (d.genres || []).map((g) => g.name);
-  const isAnime = !isMovie && (d.genres || []).some((g) => g.id === 16) &&
-    (d.origin_country || []).includes('JP');
+  const isAnime = !isMovie && (d.genres || []).some((g) => g.id === 16) && (d.origin_country || []).includes('JP');
+  const isVariety = !isMovie && (d.genres || []).some((g) => [10764, 10767].includes(g.id));
   return {
     title: d.title || d.name || '未命名',
-    kind: isMovie ? 'movie' : (isAnime ? 'anime' : 'tv'),
+    kind: isMovie ? 'movie' : (isAnime ? 'anime' : (isVariety ? 'variety' : 'tv')),
     year: Number((d.release_date || d.first_air_date || '').slice(0, 4)) || null,
     genre: genreNames.slice(0, 3).join(' · '),
     overview: d.overview || '',
-    posterUrl: d.poster_path ? `${TMDB_IMG}w500${d.poster_path}` : null,
+    posterUrl: d.poster_path ? `${TMDB_IMG}w780${d.poster_path}` : null,
     backdropUrl: d.backdrop_path ? `${TMDB_IMG}w780${d.backdrop_path}` : null,
     tmdbId: d.id, tmdbType: mediaType,
     tmdbRating: d.vote_average || null,
     totalEpisodes: isMovie ? null : (d.number_of_episodes || null),
-    runtimeMinutes: isMovie ? (d.runtime || null)
-      : ((d.episode_run_time && d.episode_run_time[0]) || null),
+    runtimeMinutes: isMovie ? (d.runtime || null) : ((d.episode_run_time && d.episode_run_time[0]) || null),
     stills: d.backdrop_path ? [d.backdrop_path] : null,
   };
+}
+async function tmdbDetail(tmdbId, mediaType) {
+  return detailToTitle(await tmdbDetailRaw(tmdbId, mediaType), mediaType);
 }
 async function addFromTmdb(tmdbId, mediaType, status) {
   toast('正在添加…');
   try {
-    const detail = await tmdbDetail(tmdbId, mediaType);
-    const t = normalizeTitle({ ...detail, status });
-    if (status === 'done') {
-      t.finishedAt = todayISO();
-      if (t.totalEpisodes) t.currentEpisode = t.totalEpisodes;
+    const raw = await tmdbDetailRaw(tmdbId, mediaType);
+    const seasons = (raw.seasons || []).filter((x) => x.season_number > 0);
+    if (mediaType === 'tv' && seasons.length > 1) {
+      openSheet({ type: 'season', raw, status, back: state.sheet });
+      return;
     }
-    upsertTitle(t);
-    toast(`已标记《${t.title}》为${STATUS_LABEL[status]}`);
-    refreshTmdbResults();
-    render(); // refresh wall behind sheet counts
-    openSheet(state.sheet); // keep tmdb sheet open with fresh "已在片单"
-  } catch {
-    toast('添加失败，检查网络或 Key 再试试。');
+    finishAdd(detailToTitle(raw, mediaType), status);
+  } catch { toast('添加失败，检查网络或 Key 再试试。'); }
+}
+function finishAdd(detail, status) {
+  const t = normalizeTitle({ ...detail, status });
+  if (status === 'done') {
+    t.finishedAt = todayISO();
+    if (t.totalEpisodes) t.currentEpisode = t.totalEpisodes;
   }
+  upsertTitle(t);
+  toast(`已标记《${t.title}》为${STATUS_LABEL[status]}`);
+  const back = state.sheet?.back || state.sheet;
+  render();
+  if (back && ['tmdb', 'discover', 'tmdbDetail'].includes(back.type)) openSheet(back);
+  else state.sheet = null, render();
+}
+function seasonSheet(s) {
+  const raw = s.raw;
+  const seasons = (raw.seasons || []).filter((x) => x.season_number > 0);
+  return sheetShell(raw.name || '选季', `标记为${STATUS_LABEL[s.status]} · 选一季`, `
+    <div class="season-list">${seasons.map((x) => {
+      const marked = state.titles.find((t) => t.tmdbId === raw.id && t.seasonNumber === x.season_number);
+      return `<button class="season-row" data-act="season-pick" data-v="${x.season_number}">
+        <span class="rp">${x.poster_path ? `<img src="${TMDB_IMG}w185${esc(x.poster_path)}" alt="" loading="lazy">` : ''}</span>
+        <span class="season-info"><b>第 ${x.season_number} 季</b>
+        <span>${[x.air_date?.slice(0, 4), x.episode_count ? `${x.episode_count} 集` : ''].filter(Boolean).join(' · ')}</span></span>
+        ${marked ? `<span class="mini done">已标记 · ${STATUS_LABEL[marked.status]}</span>` : ''}
+      </button>`; }).join('')}</div>`, true);
+}
+function bindSeason() {}
+async function pickSeason(n) {
+  const s = state.sheet, raw = s.raw;
+  const season = (raw.seasons || []).find((x) => x.season_number === n);
+  const base = detailToTitle(raw, 'tv');
+  let overview = season?.overview || base.overview;
+  try {
+    const sd = await tmdbFetch(`/tv/${raw.id}/season/${n}`);
+    if (sd.overview) overview = sd.overview;
+  } catch {}
+  finishAdd({
+    ...base,
+    title: `${base.title} 第${n}季`,
+    year: Number((season?.air_date || '').slice(0, 4)) || base.year,
+    posterUrl: season?.poster_path ? `${TMDB_IMG}w780${season.poster_path}` : base.posterUrl,
+    totalEpisodes: season?.episode_count || base.totalEpisodes,
+    overview, seasonNumber: n, stills: null,
+  }, s.status);
 }
 async function rematchFromTmdb(titleId, tmdbId, mediaType) {
   const t = byId(titleId);
@@ -663,12 +883,158 @@ async function rematchFromTmdb(titleId, tmdbId, mediaType) {
     Object.assign(t, detail, { stills: null });
     upsertTitle(t);
     toast(`已更新《${t.title}》的海报和简介`);
-    openSheet({ type: 'detail', id: t.id });
-    render();
-    openSheet({ type: 'detail', id: t.id });
+    render(); openSheet({ type: 'detail', id: t.id });
+  } catch { toast('匹配失败，检查网络或 Key 再试试。'); }
+}
+
+/* ----- TMDB item detail (from home / trending / discover) ----- */
+async function openTmdbDetail(tmdbId, mediaType) {
+  const existing = state.titles.find((t) => t.tmdbId === tmdbId && t.tmdbType === mediaType && !t.seasonNumber);
+  if (existing) return openSheet({ type: 'detail', id: existing.id });
+  openSheet({ type: 'tmdbDetail', tmdbId, mediaType, raw: null, loading: true, back: state.sheet });
+  try {
+    const raw = await tmdbDetailRaw(tmdbId, mediaType);
+    if (state.sheet?.type === 'tmdbDetail') { state.sheet.raw = raw; state.sheet.loading = false; renderSheet(); }
   } catch {
-    toast('匹配失败，检查网络或 Key 再试试。');
+    if (state.sheet?.type === 'tmdbDetail') { state.sheet.loading = false; state.sheet.error = '加载失败，检查网络或 Key。'; renderSheet(); }
   }
+}
+function tmdbDetailSheet(s) {
+  if (s.loading) return sheetShell('详情', '', '<div class="spinner"></div>', true);
+  if (!s.raw) return sheetShell('详情', '', `<p class="center-note">${esc(s.error || '加载失败')}</p>`, true);
+  const d = detailToTitle(s.raw, s.mediaType);
+  const marked = state.titles.filter((t) => t.tmdbId === s.tmdbId && t.tmdbType === s.mediaType);
+  return sheetShell(d.title, '', `
+    ${d.backdropUrl ? `<img class="detail-backdrop" src="${esc(d.backdropUrl)}" alt="">` : ''}
+    <div class="meta" style="color:var(--dim);font-size:13px;margin-bottom:12px">${[d.year, KIND_LABEL[d.kind], d.genre, d.tmdbRating ? `TMDB ${d.tmdbRating.toFixed(1)}` : ''].filter(Boolean).join(' · ')}</div>
+    ${d.overview ? `<p class="overview">${esc(d.overview)}</p>` : ''}
+    ${marked.length ? `<p class="hint">已在片单：${marked.map((t) => `${esc(t.title)} · ${STATUS_LABEL[t.status]}`).join('；')}</p>` : ''}
+    <div class="seg">${['want', 'watching', 'done'].map((k) =>
+      `<button data-act="tmdb-add" data-tmdb="${s.tmdbId}" data-type="${s.mediaType}" data-v="${k}">${STATUS_LABEL[k]}</button>`).join('')}</div>`, true);
+}
+function bindTmdbDetail() {}
+
+/* ----- 发现 discover ----- */
+const DISCOVER_GENRES = {
+  movie: [[28, '动作'], [12, '冒险'], [16, '动画'], [35, '喜剧'], [80, '犯罪'], [99, '纪录'], [18, '剧情'], [10751, '家庭'], [14, '奇幻'], [36, '历史'], [27, '恐怖'], [10402, '音乐'], [9648, '悬疑'], [10749, '爱情'], [878, '科幻'], [53, '惊悚'], [10752, '战争'], [37, '西部']],
+  tv: [[10759, '动作冒险'], [16, '动画'], [35, '喜剧'], [80, '犯罪'], [99, '纪录'], [18, '剧情'], [10751, '家庭'], [10762, '儿童'], [9648, '悬疑'], [10765, '科幻奇幻'], [10766, '肥皂剧'], [10767, '脱口秀'], [10768, '战争政治'], [37, '西部']],
+};
+function openDiscover() {
+  openSheet({ type: 'discover', mediaType: 'movie', genre: null, erotic: false, year: '', rating: 0, cert: '', sort: 'popularity.desc', results: null, page: 1, totalPages: 1, loading: false });
+  runDiscover(true);
+}
+function discoverSheet(s) {
+  if (!state.settings.tmdbKey.trim()) {
+    return sheetShell('发现', '', `<div class="notice warn">还没有填 TMDB API Key，填好就能按题材、年份、评分找片了。</div>
+      <div class="sheet-actions"><button class="btn" data-act="settings">去设置里填 Key</button></div>`, true);
+  }
+  const chip = (act, v, label, active) => `<button class="chip ${active ? 'active' : ''}" data-act="${act}" data-v="${v}">${label}</button>`;
+  return sheetShell('发现', '', `
+    <div class="chip-row">${chip('disc-type', 'movie', '电影', s.mediaType === 'movie')}${chip('disc-type', 'tv', '电视剧', s.mediaType === 'tv')}</div>
+    <div class="section-label"><b>—</b> 题材</div>
+    <div class="chip-row">${chip('disc-genre', '', '全部', !s.genre && !s.erotic)}
+      ${DISCOVER_GENRES[s.mediaType].map(([id, l]) => chip('disc-genre', id, l, s.genre === id)).join('')}
+      ${chip('disc-erotic', '1', '情色', s.erotic)}</div>
+    <div class="grid2">
+      <div class="field"><label>年份</label><input id="disc-year" type="number" min="1900" max="2100" value="${esc(s.year)}" placeholder="不限"></div>
+      <div class="field"><label>排序</label><select id="disc-sort">
+        ${[['popularity.desc', '热门'], ['vote_average.desc', '评分最高'], ['primary_release_date.desc', '最新上映'], ['first_air_date.desc', '最新开播']]
+          .filter(([v]) => s.mediaType === 'movie' ? v !== 'first_air_date.desc' : v !== 'primary_release_date.desc')
+          .map(([v, l]) => `<option value="${v}" ${s.sort === v ? 'selected' : ''}>${l}</option>`).join('')}
+      </select></div>
+    </div>
+    <div class="section-label"><b>—</b> TMDB 评分</div>
+    <div class="chip-row">${[0, 6, 7, 8, 9].map((n) => chip('disc-rating', n, n ? `${n} 分以上` : '不限', s.rating === n)).join('')}</div>
+    ${s.mediaType === 'movie' ? `<div class="section-label"><b>—</b> 分级</div>
+    <div class="chip-row">${[['', '不限分级'], ['NR', 'NR'], ['G', 'G'], ['PG', 'PG'], ['PG-13', 'PG-13'], ['R', 'R'], ['NC-17', 'NC-17']]
+      .map(([v, l]) => chip('disc-cert', v, l, s.cert === v)).join('')}</div>` : ''}
+    <div id="disc-results">${discoverResultsHTML(s)}</div>`, true);
+}
+function discoverResultsHTML(s) {
+  if (s.loading && !s.results) return '<div class="spinner"></div>';
+  if (s.error) return `<p class="center-note">${esc(s.error)}</p>`;
+  if (!s.results?.length) return '<p class="center-note">没有符合的，换个组合试试。</p>';
+  return `<div class="disc-grid">${s.results.map((r) => {
+    const marked = state.titles.find((t) => t.tmdbId === r.tmdbId && t.tmdbType === r.mediaType);
+    return `<button class="trend-card" data-act="tmdb-detail" data-tmdb="${r.tmdbId}" data-type="${r.mediaType}">
+      <div class="poster">${r.posterPath ? `<img src="${TMDB_IMG}w342${esc(r.posterPath)}" alt="" loading="lazy">` : `<div class="cover"><span class="t serif">${esc(r.title)}</span></div>`}
+      ${marked ? `<span class="badge">${STATUS_LABEL[marked.status]}</span>` : ''}</div>
+      <h3>${esc(r.title)}</h3><div class="meta">${[r.year, r.voteAverage ? `★ ${r.voteAverage.toFixed(1)}` : ''].filter(Boolean).join(' · ')}</div>
+    </button>`; }).join('')}</div>
+  ${s.page < s.totalPages ? `<div class="more-row"><button class="btn secondary" data-act="disc-more" ${s.loading ? 'disabled' : ''}>${s.loading ? '加载中…' : '加载更多'}</button></div>` : ''}`;
+}
+function bindDiscover(s) {
+  const year = document.getElementById('disc-year');
+  year?.addEventListener('change', () => { s.year = year.value.trim(); runDiscover(true); });
+  const sort = document.getElementById('disc-sort');
+  sort?.addEventListener('change', () => { s.sort = sort.value; runDiscover(true); });
+}
+async function eroticKeywordId() {
+  let id = cacheGet('kw-erotic', 36e5 * 24 * 30);
+  if (id) return id;
+  const data = await tmdbFetch('/search/keyword', { query: 'erotic' });
+  id = (data.results || []).find((k) => k.name === 'erotic')?.id || (data.results || [])[0]?.id || null;
+  if (id) cacheSet('kw-erotic', id);
+  return id;
+}
+async function runDiscover(reset) {
+  const s = state.sheet;
+  if (!s || s.type !== 'discover' || !state.settings.tmdbKey.trim()) return;
+  if (reset) { s.page = 1; s.results = null; }
+  s.loading = true; s.error = '';
+  const slot = document.getElementById('disc-results');
+  if (slot) slot.innerHTML = discoverResultsHTML(s);
+  try {
+    const params = { sort_by: s.sort, page: String(s.page), include_adult: s.erotic ? 'true' : 'false', 'vote_count.gte': s.sort === 'vote_average.desc' ? '200' : '0' };
+    if (s.genre) params.with_genres = String(s.genre);
+    if (s.erotic) { const kw = await eroticKeywordId(); if (kw) params.with_keywords = String(kw); }
+    if (s.year) params[s.mediaType === 'movie' ? 'primary_release_year' : 'first_air_date_year'] = s.year;
+    if (s.rating) params['vote_average.gte'] = String(s.rating);
+    if (s.mediaType === 'movie' && s.cert) { params.certification_country = 'US'; params.certification = s.cert; }
+    const data = await tmdbFetch(`/discover/${s.mediaType}`, params);
+    const items = (data.results || []).map((r) => mapTmdbItem(r, s.mediaType));
+    s.results = reset ? items : [...(s.results || []), ...items];
+    s.totalPages = data.total_pages || 1;
+  } catch (err) {
+    s.error = err.message === 'BAD_KEY' ? 'TMDB Key 不对，检查一下设置。' : '加载失败，检查网络再试试。';
+  }
+  s.loading = false;
+  if (state.sheet === s) renderSheet();
+}
+
+/* ----- awards (Wikidata) ----- */
+async function fetchAwards(t) {
+  try {
+    const type = t.tmdbType || (t.kind === 'movie' ? 'movie' : 'tv');
+    const ext = await tmdbFetch(`/${type}/${t.tmdbId}/external_ids`);
+    if (!ext.imdb_id) { t.awards = { wins: [], noms: [] }; upsertTitle(t); return; }
+    const q = `SELECT ?awardLabel ?year ?kind WHERE {
+      ?item wdt:P345 "${ext.imdb_id}".
+      { ?item p:P166 ?st. ?st ps:P166 ?award. BIND("win" AS ?kind)
+        OPTIONAL { ?st pq:P585 ?date. BIND(YEAR(?date) AS ?year) } }
+      UNION
+      { ?item p:P1411 ?st. ?st ps:P1411 ?award. BIND("nom" AS ?kind)
+        OPTIONAL { ?st pq:P585 ?date. BIND(YEAR(?date) AS ?year) } }
+      SERVICE wikibase:label { bd:serviceParam wikibase:language "zh,en". } }`;
+    const res = await fetch('https://query.wikidata.org/sparql?format=json&origin=*&query=' + encodeURIComponent(q));
+    const data = await res.json();
+    const rows = (data.results?.bindings || []).map((b) => ({
+      name: b.awardLabel?.value || '', year: b.year?.value || '', kind: b.kind?.value,
+    })).filter((r) => r.name && !/^Q\d+$/.test(r.name));
+    const dedupe = (arr) => [...new Map(arr.map((r) => [r.name + r.year, r])).values()]
+      .sort((a, b) => String(b.year).localeCompare(String(a.year)));
+    t.awards = { wins: dedupe(rows.filter((r) => r.kind === 'win')), noms: dedupe(rows.filter((r) => r.kind === 'nom')) };
+  } catch { t.awards = { wins: [], noms: [] }; }
+  upsertTitle(t);
+}
+function awardsHTML(t) {
+  const a = t.awards;
+  if (!a || (!a.wins.length && !a.noms.length)) return '';
+  return `<div class="awards"><div class="awards-head">✦ AWARDS · 获奖 ${a.wins.length} · 提名 ${a.noms.length}</div>
+    ${a.wins.map((r) => `<div class="award-row"><span class="gold">✦</span>${esc(r.name)}${r.year ? `<span class="meta"> ${esc(r.year)}</span>` : ''}</div>`).join('')}
+    ${a.noms.length ? `<details><summary>提名 ${a.noms.length} 项</summary>
+      ${a.noms.map((r) => `<div class="award-row nom">${esc(r.name)}${r.year ? `<span class="meta"> ${esc(r.year)}</span>` : ''}</div>`).join('')}</details>` : ''}
+  </div>`;
 }
 
 /* ----- stats & annual poster ----- */
@@ -1007,157 +1373,12 @@ function pickSheet(s) {
 }
 function bindPick() {}
 
-/* ----- Douban import ----- */
-function doubanSheet(s) {
-  return sheetShell('豆瓣导入', '只导入公开标记，不需要登录、不收集密码', `
-    <div class="field"><label>豆瓣主页链接或 ID</label>
-      <input id="douban-id" placeholder="比如 https://www.douban.com/people/xxxxxx/ 或直接填 ID" value="${esc(s.peopleId || '')}">
-    </div>
-    <div class="check-row">
-      ${[['done', '看过'], ['want', '想看'], ['watching', '在看']].map(([k, label]) => `
-        <label><input type="checkbox" class="douban-scope" value="${k}" ${k === 'done' ? 'checked' : ''}>${label}</label>`).join('')}
-    </div>
-    <div class="sheet-actions" style="margin-top:0">
-      <button class="btn" data-act="douban-start" ${s.busy ? 'disabled' : ''}>${s.busy ? '导入中…' : '开始导入'}</button>
-    </div>
-    <div id="douban-status">${s.status ? `<div class="notice" style="margin-top:14px">${esc(s.status)}</div>` : ''}</div>
-    <div class="section-label"><b>—</b> 抓不到时用备选方式</div>
-    <p class="hint">浏览器直连豆瓣常被跨域（CORS）拦截，这是豆瓣的限制，不是你的标记有问题。备选一：把标记列表粘贴进来，每行一部，可带星级和日期，例如：<br>
-    <code>寄生虫 ★★★★★ 2026-01-02</code><br><code>信号 5星</code></p>
-    <div class="field"><label>粘贴标记列表</label>
-      <textarea id="douban-paste" placeholder="每行一部：片名 星级 日期（星级和日期可省略）"></textarea>
-    </div>
-    <div class="check-row"><label>导入为
-      <select id="paste-status" style="margin-left:8px;border:1px solid var(--border);border-radius:10px;padding:7px 10px;background:var(--bg)">
-        <option value="done">看过</option><option value="want">想看</option><option value="watching">在看</option>
-      </select></label>
-    </div>
-    <div class="sheet-actions" style="margin-top:0">
-      <button class="btn secondary" data-act="douban-paste-import">从粘贴文本导入</button>
-    </div>
-    <p class="hint" style="margin-top:16px">备选二：在「设置」里导入 JSON 备份文件（Reel Diary 导出的格式）。导入会自动去重，已有条目不会被覆盖，只补缺失的评分和看过日期。${state.settings.tmdbKey ? '导入时会用你的 TMDB Key 自动匹配海报。' : '填了 TMDB Key 后导入会自动匹配海报。'}</p>
-  `, true);
-}
-function bindDouban() {}
-
-function parseDoubanId(input) {
-  const m = String(input).match(/people\/([^/?#]+)/);
-  if (m) return m[1];
-  const bare = String(input).trim();
-  return /^[A-Za-z0-9_-]+$/.test(bare) ? bare : null;
-}
-async function fetchDoubanScope(peopleId, scope) {
-  const path = { done: 'collect', want: 'wish', watching: 'do' }[scope];
-  const items = [];
-  for (let start = 0; start < 1500; start += 30) {
-    const url = `https://movie.douban.com/people/${encodeURIComponent(peopleId)}/${path}?start=${start}&sort=time&mode=list`;
-    const res = await fetch(url); // will throw on CORS in most browsers
-    if (!res.ok) throw new Error(`HTTP_${res.status}`);
-    const html = await res.text();
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-    const rows = doc.querySelectorAll('.item');
-    if (!rows.length) break;
-    rows.forEach((row) => {
-      const title = row.querySelector('.title a')?.textContent?.trim().split('/')[0].trim();
-      if (!title) return;
-      const ratingEl = row.querySelector('[class*="rating"]');
-      const rm = ratingEl?.className.match(/rating(\d)-t/);
-      const date = row.querySelector('.date')?.textContent?.trim() || '';
-      items.push({
-        title, status: scope,
-        rating: rm ? Number(rm[1]) : null,
-        finishedAt: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null,
-      });
-    });
-    if (rows.length < 30) break;
-  }
-  return items;
-}
-async function importItems(items, statusEl) {
-  let added = 0, skipped = 0, unmatched = 0;
-  const hasKey = !!state.settings.tmdbKey.trim();
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    const existing = state.titles.find((t) => t.title === item.title);
-    if (existing) {
-      let changed = false;
-      if (!existing.rating && item.rating) { existing.rating = item.rating; changed = true; }
-      if (!existing.finishedAt && item.finishedAt) { existing.finishedAt = item.finishedAt; changed = true; }
-      if (changed) upsertTitle(existing);
-      skipped++;
-      continue;
-    }
-    let t = normalizeTitle(item);
-    if (hasKey) {
-      try {
-        const data = await tmdbFetch('/search/multi', { query: item.title, include_adult: 'false' });
-        const hit = (data.results || []).find((r) => r.media_type === 'movie' || r.media_type === 'tv');
-        if (hit) {
-          const detail = await tmdbDetail(hit.id, hit.media_type);
-          t = normalizeTitle({ ...detail, ...item, title: detail.title || item.title });
-        } else unmatched++;
-      } catch { unmatched++; }
-    }
-    if (t.status === 'done' && t.totalEpisodes) t.currentEpisode = t.totalEpisodes;
-    upsertTitle(t);
-    added++;
-    if (statusEl && i % 10 === 0) statusEl.innerHTML = `<div class="notice" style="margin-top:14px">导入中… ${i + 1} / ${items.length}（新增 ${added}，跳过 ${skipped}）</div>`;
-  }
-  return { added, skipped, unmatched };
-}
-async function startDoubanImport() {
-  const s = state.sheet;
-  const input = document.getElementById('douban-id').value;
-  const peopleId = parseDoubanId(input);
-  const statusEl = document.getElementById('douban-status');
-  if (!peopleId) { toast('填一下豆瓣主页链接或 ID'); return; }
-  const scopes = [...document.querySelectorAll('.douban-scope:checked')].map((el) => el.value);
-  if (!scopes.length) { toast('至少勾选一种标记'); return; }
-  s.busy = true; s.peopleId = input; renderSheet();
-  const el = document.getElementById('douban-status');
-  try {
-    let all = [];
-    for (const scope of scopes) {
-      el.innerHTML = `<div class="notice" style="margin-top:14px">正在抓取「${STATUS_LABEL[scope]}」标记…</div>`;
-      all = all.concat(await fetchDoubanScope(peopleId, scope));
-    }
-    if (!all.length) throw new Error('EMPTY');
-    const r = await importItems(all, el);
-    s.status = `导入完成：共 ${all.length} 条，新增 ${r.added}，已存在跳过 ${r.skipped}${r.unmatched ? `，${r.unmatched} 条没匹配到 TMDB 海报（可用文字封面）` : ''}。`;
-    toast('豆瓣导入完成');
-  } catch (err) {
-    s.status = err.message === 'EMPTY'
-      ? '没抓到标记：可能标记设成了私密，或 ID 不对。把标记公开后再试，或用下方粘贴导入。'
-      : '豆瓣拦截了浏览器直连（跨域限制），抓不到公开标记。用下方「粘贴标记列表」或设置里的 JSON 导入，一样能导进来。';
-  }
-  s.busy = false;
-  render();
-  openSheet(s);
-}
-function parsePasteList(text, status) {
-  return text.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
-    let rating = null, finishedAt = null;
-    const dateM = line.match(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
-    if (dateM) {
-      finishedAt = `${dateM[1]}-${dateM[2].padStart(2, '0')}-${dateM[3].padStart(2, '0')}`;
-      line = line.replace(dateM[0], ' ');
-    }
-    const starM = line.match(/([★⭐]{1,5})/) || line.match(/([1-5])\s*星/);
-    if (starM) {
-      rating = starM[1].length && /[★⭐]/.test(starM[1]) ? [...starM[1]].length : Number(starM[1]);
-      line = line.replace(starM[0], ' ');
-    }
-    const title = line.replace(/[\t,，|]/g, ' ').replace(/\s+/g, ' ').trim().split(' / ')[0].trim();
-    return title ? { title, status, rating, finishedAt: status === 'done' ? finishedAt : null } : null;
-  }).filter(Boolean);
-}
-
 /* ----- settings ----- */
 function settingsSheet() {
   const hasKey = !!state.settings.tmdbKey.trim();
   return sheetShell('设置', '数据只存在你的浏览器本地', `
     <div class="section-label" style="margin-top:0"><b>—</b> TMDB API Key</div>
-    <p class="hint">搜海报、剧照、简介和导入自动匹配海报需要你自己的 TMDB Key（免费，个人使用）。
+    <p class="hint">搜海报、剧照、简介、每日推荐和热门需要你自己的 TMDB Key（免费，个人使用）。
     <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">去 TMDB 申请 ↗</a>
     注册账号 → 设置 → API → Developer（免费）→ 复制 API Key（v3）。Key 只存在你的浏览器里，不会上传。</p>
     <div class="field"><label>API Key（v3）</label>
@@ -1177,10 +1398,9 @@ function settingsSheet() {
     </div>
     <div class="section-label"><b>—</b> 数据</div>
     <div class="sheet-actions" style="margin-top:0">
-      <button class="btn secondary" data-act="demo">载入演示数据</button>
       <button class="btn danger" data-act="clear-all">清空全部数据</button>
     </div>
-    <p class="hint" style="margin-top:18px">Reel Diary 独立版 · 数据来源 TMDB（This product uses the TMDB API but is not endorsed or certified by TMDB）· 豆瓣标记归豆瓣与用户所有。</p>
+    <p class="hint" style="margin-top:18px">Reel Diary 独立版 · 数据来源 TMDB（This product uses the TMDB API but is not endorsed or certified by TMDB）。</p>
   `);
 }
 function bindSettings() {
@@ -1204,25 +1424,6 @@ function bindSettings() {
   });
 }
 
-/* ----- demo data (typographic covers, one-tap clear in settings) ----- */
-function loadDemo() {
-  const year = new Date().getFullYear();
-  const demo = [
-    { title: '演示 · 寄生虫', kind: 'movie', status: 'done', rating: 5, genre: '剧情 · 惊悚', year: 2019, runtimeMinutes: 132, finishedAt: `${year}-02-14`, review: '演示数据，可在设置里一键清空。' },
-    { title: '演示 · 千与千寻', kind: 'anime', status: 'done', rating: 5, genre: '动画 · 奇幻', year: 2001, runtimeMinutes: 125, finishedAt: `${year}-03-08` },
-    { title: '演示 · 信号', kind: 'tv', status: 'watching', rating: 4, genre: '悬疑 · 犯罪', year: 2016, currentEpisode: 6, totalEpisodes: 16, runtimeMinutes: 65 },
-    { title: '演示 · 沙丘 2', kind: 'movie', status: 'want', genre: '科幻 · 冒险', year: 2024, runtimeMinutes: 166 },
-  ];
-  let added = 0;
-  for (const d of demo) {
-    if (state.titles.some((t) => t.title === d.title)) continue;
-    state.titles.unshift(normalizeTitle(d)); added++;
-  }
-  saveTitles();
-  toast(added ? '演示数据已载入，设置里可清空' : '演示数据已经在片单里了');
-  closeSheet();
-}
-
 /* ---------------- global actions ---------------- */
 document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]');
@@ -1241,20 +1442,36 @@ document.addEventListener('click', async (e) => {
   if (act === 'refresh') {
     state.refreshing = true; render();
     state.titles = load(LS_TITLES, []);
+    state.daily = null; state.trending = null;
     setTimeout(() => { state.refreshing = false; render(); toast('已刷新'); }, 500);
     return;
   }
   if (act === 'backtop') return window.scrollTo({ top: 0, behavior: 'smooth' });
-  if (act === 'tab') { state.tab = el.dataset.v; return render(); }
+  if (act === 'tab') { state.tab = el.dataset.v; state.wallLimit = 60; return render(); }
+  if (act === 'discover-open') return openDiscover();
+  if (act === 'daily-dot') { state.dailyIdx = Number(el.dataset.v); return render(); }
+  if (act === 'trend-window') { state.trendWindow = el.dataset.v; state.trending = null; render(); return loadTrending(); }
+  if (act === 'trend-scroll') { document.getElementById('trend-row')?.scrollBy({ left: Number(el.dataset.v) * 640, behavior: 'smooth' }); return; }
+  if (act === 'tmdb-detail') return openTmdbDetail(Number(el.dataset.tmdb), el.dataset.type);
+  if (act === 'tmdb-filter') { state.sheet.filter = el.dataset.v; state.sheet.shown = 8; return renderSheet(); }
+  if (act === 'tmdb-more') { state.sheet.shown += 8; return refreshTmdbResults(); }
+  if (act === 'season-pick') return pickSeason(Number(el.dataset.v));
+  if (act === 'watch-nav') { const n = state.titles.filter((t) => t.status === 'watching').length; state.watchIdx = (state.watchIdx + Number(el.dataset.v) + n) % n; return render(); }
+  if (act === 'watch-dot') { state.watchIdx = Number(el.dataset.v); return render(); }
+  if (act === 'start-watch') { const t = byId(id); if (t) { t.status = 'watching'; upsertTitle(t); state.tab = 'watching'; state.kind = 'all'; toast(`开始看《${t.title}》`); } return render(); }
+  if (act === 'wall-more') { state.wallLimit += 60; return render(); }
+  if (act === 'disc-type') { Object.assign(state.sheet, { mediaType: el.dataset.v, genre: null, erotic: false, cert: '' }); renderSheet(); return runDiscover(true); }
+  if (act === 'disc-genre') { state.sheet.genre = el.dataset.v ? Number(el.dataset.v) : null; state.sheet.erotic = false; renderSheet(); return runDiscover(true); }
+  if (act === 'disc-erotic') { state.sheet.erotic = !state.sheet.erotic; if (state.sheet.erotic) state.sheet.genre = null; renderSheet(); return runDiscover(true); }
+  if (act === 'disc-rating') { state.sheet.rating = Number(el.dataset.v); renderSheet(); return runDiscover(true); }
+  if (act === 'disc-cert') { state.sheet.cert = el.dataset.v; renderSheet(); return runDiscover(true); }
+  if (act === 'disc-more') { state.sheet.page += 1; return runDiscover(false); }
   if (act === 'kind') { state.kind = el.dataset.v; return render(); }
-  if (act === 'add') return openSheet({ type: 'edit', id: null });
   if (act === 'detail') return openSheet({ type: 'detail', id });
   if (act === 'edit') return openSheet({ type: 'edit', id });
   if (act === 'settings') return openSheet({ type: 'settings' });
-  if (act === 'douban-open') return openSheet({ type: 'douban' });
   if (act === 'stats-open') { state.statsMonth = null; return openSheet({ type: 'stats' }); }
   if (act === 'tmdb-open') return openTmdb(state.query.trim());
-  if (act === 'demo') return loadDemo();
 
   if (act === 'episode-plus') {
     const t = byId(id); if (!t) return;
@@ -1355,20 +1572,6 @@ document.addEventListener('click', async (e) => {
     }
     return;
   }
-  if (act === 'douban-start') return startDoubanImport();
-  if (act === 'douban-paste-import') {
-    const text = document.getElementById('douban-paste').value;
-    const status = document.getElementById('paste-status').value;
-    const items = parsePasteList(text, status);
-    if (!items.length) return toast('先粘贴标记列表，每行一部');
-    const statusEl = document.getElementById('douban-status');
-    statusEl.innerHTML = `<div class="notice" style="margin-top:14px">导入中…共 ${items.length} 条</div>`;
-    const r = await importItems(items, statusEl);
-    state.sheet.status = `粘贴导入完成：共 ${items.length} 条，新增 ${r.added}，已存在跳过 ${r.skipped}${r.unmatched ? `，${r.unmatched} 条没匹配到海报` : ''}。`;
-    toast('导入完成');
-    render(); openSheet(state.sheet);
-    return;
-  }
   if (act === 'save-key') {
     state.settings.tmdbKey = document.getElementById('tmdb-key').value.trim();
     saveSettings();
@@ -1410,7 +1613,13 @@ function openLightbox(t, index) {
     root.innerHTML = `
       <img src="${TMDB_IMG}w1280${esc(t.stills[i])}" alt="剧照 ${i + 1}">
       <button class="close" aria-label="关闭">${ICON.x}</button>
-      ${t.stills.length > 1 ? '<button class="nav prev" aria-label="上一张">‹</button><button class="nav next" aria-label="下一张">›</button>' : ''}`;
+      ${t.stills.length > 1 ? '<button class="nav prev" aria-label="上一张">‹</button><button class="nav next" aria-label="下一张">›</button>' : ''}
+      <button class="banner-use">用作横幅</button>`;
+    root.querySelector('.banner-use').onclick = () => {
+      t.bannerUrl = TMDB_IMG + 'w1280' + t.stills[i]; upsertTitle(t);
+      toast('已设为横幅'); root.remove(); render();
+      if (state.sheet) openSheet(state.sheet);
+    };
     root.querySelector('.close').onclick = () => root.remove();
     const prev = root.querySelector('.prev'), next = root.querySelector('.next');
     if (prev) prev.onclick = (e) => { e.stopPropagation(); i = (i - 1 + t.stills.length) % t.stills.length; draw(); };

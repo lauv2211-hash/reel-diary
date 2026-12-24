@@ -3,7 +3,7 @@
    subpath (e.g. /reel-diary/) as well as at a domain root.
    User data lives in localStorage and is never touched here.
    Cross-origin requests (TMDB API / image CDN) go straight to the network. */
-const CACHE = 'reel-diary-v3';
+const CACHE = 'reel-diary-v4';
 const APP_SHELL = [
   './',
   './index.html',
