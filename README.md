@@ -12,13 +12,13 @@ Reel Diary 正式版已发布：本仓库现为 App 发布仓库，网页端已�
 
 ## 截图
 
-> 注：以下暂用现有 UI 截图展示界面，后续将更换为 App 真机截图。
-
 <p align="center">
-  <img src="docs/screenshot-home-dark.png" width="260" alt="深色影院风海报墙主页">
-  <img src="docs/screenshot-stats.png" width="260" alt="观影统计">
-  <img src="docs/screenshot-annual.png" width="260" alt="年度片单图">
-  <img src="docs/screenshot-home-light.png" width="260" alt="浅色模式主页">
+  <img src="docs/b111989ecad3cad958524f555d1a71db.jpg" width="220" alt="首页">
+  <img src="docs/4711cf606e16a4bed6c7db7d6db87354.jpg" width="220" alt="发现">
+  <img src="docs/6733dbb99f4294afc2381752701fbe61.jpg" width="220" alt="搜索">
+  <img src="docs/2b08d38c4462aa06989f1562818298d8.jpg" width="220" alt="在看">
+  <img src="docs/c185df940025b6b892e93dd7d3ef3fed.jpg" width="220" alt="记录日历">
+  <img src="docs/cecfce1258c54205de9141cd22a33cae.jpg" width="220" alt="统计">
 </p>
 
 ## 功能
