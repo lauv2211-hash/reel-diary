@@ -10,7 +10,7 @@ Reel Diary 正式版已发布：本仓库现为 App 发布仓库，网页端已�
 
 ## 下载安装
 
-- 最新正式版：**v3.2**
+- 最新正式版：**v3.4.1**。v3.2 及以前均为个人测试版。
 - 下载：到 [Releases](https://github.com/lauv2211-hash/reel-diary/releases) 下载 `Reel-Diary-v32.apk`，或直接下载仓库根目录的 [Reel-Diary-v32.apk](Reel-Diary-v32.apk)
 - 安装：Android 手机下载 APK 后点击安装；如系统提示未知来源，按提示允许本次安装即可。
 
